@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPR — custom network</title>
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/custom.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">SPR</div>
+    <div>
+      <div class="brand-title">Custom network</div>
+      <div class="brand-sub">Enter your own values, run SPR and the traditional SFT</div>
+    </div>
+  </div>
+  <nav class="acts">
+    <button id="tabSetup" class="act on">1 Setup</button>
+    <button id="tabRun" class="act" disabled>2 Walkthrough</button>
+  </nav>
+  <div class="nav-btns">
+    <a class="btn small" href="index.html">← Story</a>
+  </div>
+</header>
+
+<!-- ================= SETUP ================= -->
+<main id="setup" class="setup">
+  <div class="presetbar">
+    <label>Start from
+      <select id="presetSel"></select>
+    </label>
+    <button class="btn small" id="loadPreset">Load</button>
+    <button class="btn small" id="clearAll">Empty network</button>
+    <span class="sp"></span>
+    <button class="btn small" id="exportJson">Export JSON</button>
+    <label class="btn small filebtn">Import JSON<input type="file" id="importJson" accept=".json,application/json"></label>
+  </div>
+  <div class="cols">
+    <section class="panel">
+      <h3>Network <small>drag nodes to move them</small></h3>
+      <svg id="ed" class="ed" viewBox="0 0 700 700"></svg>
+      <h3>Nodes <small>free capacity = room for NEW instances</small></h3>
+      <table class="t ft" id="nodeTab"></table>
+      <button class="btn small" id="addNode">+ Node</button>
+      <h3>Links</h3>
+      <table class="t ft" id="linkTab"></table>
+      <button class="btn small" id="addLink">+ Link</button>
+    </section>
+    <section class="panel">
+      <h3>Service chain <small>same layer = independent (max 4 per layer)</small></h3>
+      <table class="t ft" id="vnfTab"></table>
+      <button class="btn small" id="addVnf">+ VNF</button>
+      <h3>Already running <small>setup cost 0 there</small></h3>
+      <div id="preGrid" class="pregrid"></div>
+      <h3>Parameters</h3>
+      <div id="params" class="params"></div>
+      <div id="errs" class="errs"></div>
+      <button class="btn primary big" id="runBtn">Run SPR ▶</button>
+    </section>
+  </div>
+</main>
+
+<!-- ================= WALKTHROUGH ================= -->
+<div id="runView" hidden>
+  <div class="runbar">
+    <button id="prev" class="btn">‹</button>
+    <div id="steps" class="steplist"></div>
+    <button id="next" class="btn primary">›</button>
+  </div>
+  <main class="stage">
+    <section class="map-wrap">
+      <div class="map-head">
+        <div id="mapTitle" class="map-title"></div>
+        <div class="map-tools">
+          <button id="play" class="btn small">▶ Play packets</button>
+          <span id="clock" class="clock"></span>
+        </div>
+      </div>
+      <svg id="map" viewBox="0 0 610 670" preserveAspectRatio="xMidYMid meet"></svg>
+      <div id="legend" class="legend"></div>
+    </section>
+    <section class="card-wrap">
+      <article id="card" class="card"></article>
+    </section>
+  </main>
+  <footer class="bottom">
+    <div id="bars" class="bars"></div>
+    <div id="kpis" class="kpis"></div>
+  </footer>
+</div>
+
+<script src="data/network.js"></script>
+<script src="data/presets.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/render.js"></script>
+<script src="js/custom.js"></script>
+</body>
+</html>

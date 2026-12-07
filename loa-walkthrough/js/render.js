@@ -570,7 +570,7 @@ function renderDemo() {
     `<h3>${step.title}</h3>` +
     `<div class="body">${step.body}</div>` +
     `${extra}` +
-    `<div class="watch"><b>Look at:</b> ${step.watch}</div>`;
+    `<div class="watch"><b>Note:</b> ${step.watch}</div>`;
 
   renderRuler();
 

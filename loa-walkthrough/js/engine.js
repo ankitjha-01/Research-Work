@@ -19,6 +19,13 @@ const CAND_CAP          = 30000;   // demo safety cap on candidate schemes per a
 const COMBO_DISPLAY_CAP = 40;      // max per-combination rows stored for the UI
 
 /**
+ * Compact trace: true  → fewer steps (later rounds collapse into one step,
+ *                        "resume"/"extend" steps are dropped) and short texts.
+ *                false → original full walkthrough.
+ */
+const COMPACT_TRACE = true;
+
+/**
  * Execution mode:
  *  'paper-strict'  → Paper 1 (TON 2026): partial groups keep anchor fixed,
  *                    remaining VNFs inserted only in parallel (3 combos for a
@@ -601,6 +608,136 @@ function schemeStr(M, hosts, stages) {
 }
 
 
+// ─── Compact trace (COMPACT_TRACE) ────────────────────────────
+
+/** Steps hidden in compact mode: repeated per-round filters and bookkeeping. */
+function compactSkip(s) {
+  if (s.phase === 'a2resume' || s.phase === 'a2extend') return true;
+  if (s.round > 1 && (s.phase === 'kpaths' || s.phase === 'feasible' || s.phase === 'stable')) return true;
+  if (s.round > 1 && s.phase === 'coverage' && s.cov && s.cov.missing.length === 0) return true;
+  return false;
+}
+
+/** Replace title / body / watch with short versions. */
+function compactText(M, s, PATHS) {
+  const ms = (x) => `${fmt(x)} ms`;
+  const names = (arr) => arr.map((f) => vn(M, f)).join(', ');
+  const nInf = Object.keys(s.infeas || {}).length;
+  const nCon = Object.keys(s.confl || {}).length;
+  const cost = (id) => PATHS[id - 1] ? PATHS[id - 1].cost : NaN;
+  switch (s.phase) {
+    case 'init':
+      s.title = `Start: k = ${s.k}, best = ∞`;
+      s.body  = `DPG: ${M.L} layer${M.L > 1 ? 's' : ''}, ${M.V.length} VNFs, ${M.n} nodes → <b>${M.totalPaths.toLocaleString()}</b> paths. LOA only looks at the <b>k</b> cheapest.`;
+      s.watch = 'Path cost = link delay + processing delay.';
+      break;
+    case 'kpaths':
+      s.title = `Round ${s.round}: the ${s.rawN} cheapest paths`;
+      s.body  = `Costs from <b>${ms(cost(1))}</b> to <b>${ms(cost(s.rawN))}</b>.` + (s.rawN < s.k ? ' That is every path in the DPG.' : '');
+      s.watch = 'Each row: which VNF runs on which node.';
+      break;
+    case 'feasible':
+      s.title = nInf ? `Feasibility: ${nInf} rejected` : 'Feasibility: all pass';
+      s.body  = nInf ? `They overload a node's capacity${M.tmax < 1e6 ? ' or exceed T<sub>max</sub>' : ''}. <b>${s.rawN - nInf}</b> left.` : `<b>${s.rawN}</b> paths left.`;
+      s.watch = 'Rejected paths still count toward k.';
+      break;
+    case 'stable':
+      s.title = nCon ? `Stability: ${nCon} conflict${nCon > 1 ? 's' : ''} dropped` : 'Stability: no conflicts';
+      s.body  = nCon ? `A path that orders two same-layer VNFs opposite to a cheaper path is dropped. <b>${s.stable.length}</b> left.` : `<b>${s.stable.length}</b> paths left.`;
+      s.watch = 'Opposite orders cannot be in one scheme.';
+      break;
+    case 'coverage':
+      if (s.cov.missing.length) {
+        s.title = s.event === 'kdouble' ? `Coverage fails → k = ${2 * s.k}` : 'Coverage fails, cannot grow k';
+        s.body  = `<b>${names(s.cov.missing)}</b> on no path, so no full scheme can be built.`;
+        s.watch = 'Cheap paths keep skipping the slower VNF.';
+      } else {
+        s.title = 'Coverage passes → Algorithm 2';
+        s.body  = 'The paths together cover every VNF.';
+        s.watch = 'A scheme needs several paths that fork and merge.';
+      }
+      break;
+    case 'a2prefix': {
+      const pruned = s.lb > s.best + EPS;
+      const cmp = pruned ? `<b>${fmt(s.lb)} > ${fmt(s.best)}</b> → nothing can beat the best.` : (s.best < Infinity ? `≤ best ${ms(s.best)} → keep going.` : '(no best yet).');
+      if (s.round > 1) {
+        s.title = `Round ${s.round}: k = ${s.k}, window re-checked`;
+        s.body  = `${s.rawN} paths: ${nInf} infeasible, ${nCon} conflict${nCon === 1 ? '' : 's'}, all VNFs covered. Lower bound <b>${ms(s.lb)}</b> ${cmp}` +
+                  (pruned ? '' : ' Anchors from earlier rounds are skipped.');
+        s.watch = 'Only the newly added paths are new work.';
+      } else {
+        s.title = `Lower bound: ${ms(s.lb)}`;
+        s.body  = `The first <b>${s.astar.length}</b> path${s.astar.length > 1 ? 's' : ''} (#${s.astar.join(', #')}) cover all VNFs (= A*). No scheme can beat its costliest path. ${cmp}`;
+        s.watch = 'Purple marker = lower bound.';
+      }
+      break;
+    }
+    case 'a2iter': {
+      const c = s.cand;
+      const mode = M.mode === 'paper-strict' ? '<span class="badge-mode">Paper Strict</span>' : '<span class="badge-mode badge-mode-all">Full Exploration</span>';
+      s.title = `Anchor #${s.anchor}: ${c.improved ? 'new best ' + ms(s.best) : 'no improvement'}`;
+      s.body  = `${mode} Keep anchor hosts for ${names(c.fixedVNFs)}` +
+                (c.freeVNFs.length ? `; try hosts and serial/parallel orders for ${names(c.freeVNFs)}.` : '.') +
+                `<br><b>${c.evaluated.toLocaleString()}</b> schemes (${c.structCombos} structure${c.structCombos === 1 ? '' : 's'} × ${c.hostCombos} placement${c.hostCombos === 1 ? '' : 's'})` +
+                (c.best ? `, best <b>${ms(c.best.lat)}</b>` : ', none feasible') +
+                (c.capped ? ' <span class="warnline">(demo cap)</span>' : '') + '. ' +
+                (c.improved ? (c.prevBest < Infinity ? `Beats ${ms(c.prevBest)}.` : 'First feasible scheme.') : `Not below ${ms(s.best)}.`);
+      s.watch = c.improved ? 'Green line moved left.' : 'Must beat the green line to count.';
+      break;
+    }
+    case 'a2exhaust':
+      s.title = s.event === 'kdouble' ? `Window used up → k = ${2 * s.k}` : 'Window used up, DPG exhausted';
+      s.body  = `No path in the window costs more than the best (${ms(s.best)}), so a better scheme may still lie outside it.`;
+      s.watch = 'k doubles: window ended before the bound.';
+      break;
+    case 'a2prune':
+      s.title = `Prune: next path ${ms(cost(s.pnew))} > best ${ms(s.best)}`;
+      s.body  = 'Every remaining path costs more than the best, so none can help (Lemma 4.3). Search complete.';
+      s.watch = 'Red hatch = pruned. Green line = answer.';
+      break;
+    case 'done':
+      s.watch = s.LM ? 'Cheaper paths all checked; costlier ones cannot help.' : 'No feasible scheme.';
+      break;
+  }
+}
+
+/**
+ * Compact mode: merge runs of consecutive "no improvement" anchor steps,
+ * and back-to-back "coverage fails" steps, into one step each.
+ * The merged step keeps the LAST step's state (tables, ruler).
+ */
+function compactMerge(M, steps) {
+  const out = [];
+  for (const s of steps) {
+    const prev = out[out.length - 1];
+    const quietAnchor = (x) => x && x.phase === 'a2iter' && !x.cand.improved;
+    if (quietAnchor(s) && quietAnchor(prev)) {
+      const ids  = (prev._ids || [prev.anchor]).concat(s.anchor);
+      const best = Math.min(prev._bestSeen ?? (prev.cand.best ? prev.cand.best.lat : Infinity), s.cand.best ? s.cand.best.lat : Infinity);
+      const evals = (prev._evals ?? prev.cand.evaluated) + s.cand.evaluated;
+      s._ids = ids; s._bestSeen = best; s._evals = evals;
+      s.title = `Anchors #${ids[0]} … #${ids[ids.length - 1]} (${ids.length}): no improvement`;
+      s.body  = `${ids.length} anchors tried (#${ids.join(', #')}), <b>${evals.toLocaleString()}</b> schemes in total. Best among them <b>${fmt(best)} ms</b>, not below ${fmt(s.best)} ms.<br>Table shows the last one, #${s.anchor}.`;
+      s.watch = 'None beats the green line.';
+      s.imp   = 0;
+      out[out.length - 1] = s;
+      continue;
+    }
+    const failCov = (x) => x && x.phase === 'coverage' && x.cov && x.cov.missing.length;
+    if (failCov(s) && failCov(prev)) {
+      const ks = (prev._ks || [prev.k]).concat(s.k);
+      s._ks = ks;
+      s.title = s.event === 'kdouble' ? `Coverage fails ${ks.length}× → k = ${2 * s.k}` : `Coverage fails ${ks.length}×, cannot grow k`;
+      s.body  = `With k = ${ks.join(', ')}: ${s.cov.missing.map((f) => vn(M, f)).join(', ')} still on no path.`;
+      out[out.length - 1] = s;
+      continue;
+    }
+    out.push(s);
+  }
+  out.forEach((s, i) => { s.id = i; });
+  return out;
+}
+
 // ─── Trace Generator ──────────────────────────────────────────
 
 /**
@@ -630,7 +767,13 @@ function runLOA(cfg) {
     cov: null, astar: null, A: null, anchor: null, pnew: null, cand: null,
     hl: { A3: [], A2: [] }, event: null, imp: 0,
   });
-  const push = (s) => { s.id = steps.length; steps.push(s); return s; };
+  const push = (s) => {
+    if (COMPACT_TRACE) {
+      if (compactSkip(s)) return s;
+      compactText(M, s, PATHS);
+    }
+    s.id = steps.length; steps.push(s); return s;
+  };
 
   // ── Step 0: initialisation ──────────────────────────────────
   push({
@@ -883,5 +1026,5 @@ function runLOA(cfg) {
     k *= 2;
   }
 
-  return { M, steps, PATHS, LM, best };
+  return { M, steps: COMPACT_TRACE ? compactMerge(M, steps) : steps, PATHS, LM, best };
 }
